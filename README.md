@@ -1,14 +1,33 @@
 # SOC Detection Validation: PowerShell-Initiated Network Connection (Sigma Rule 1f21ec3f)
 
-## Incident Summary
+A syntactically perfect Sigma rule that could not fire, because the one event type it depends on was silently disabled on the endpoint. This validation finds that visibility gap by baselining first, closes it, verifies the rule then fires on a real download cradle, and characterizes a false-positive condition, the full detection-validation loop end to end.
 
-This report documents a detection-engineering validation exercise, not a live security incident. The objective was to verify, against real endpoint telemetry in a controlled lab, whether the public SigmaHQ rule `net_connection_win_powershell_network_connection.yml` (rule ID `1f21ec3f-810d-4b0e-8045-322202e22b4b`) fires correctly on the behaviour it claims to detect: a network connection initiated by `powershell.exe` or `pwsh.exe` to a remote host (MITRE ATT&CK T1059.001).
+## At a Glance
 
-During validation, a baseline assessment of the test endpoint revealed that Sysmon network connection logging (Event ID 3) was disabled, meaning the rule could not have fired at all. The gap was remediated, the sensor was verified, and the rule was then confirmed to fire on a benign PowerShell download cradle. A secondary finding was identified: a legitimate administrative connection also triggered the rule because its destination fell outside the rule's `filter_main_msrange` exclusion block.
+| Field | Detail |
+| --- | --- |
+| Work Type | Detection-engineering validation, upstream contribution |
+| Rule under test | `net_connection_win_powershell_network_connection.yml` (ID 1f21ec3f) |
+| Host | JAMES-VM, Windows 11, 192.168.64.17 |
+| Telemetry | Sysmon Event ID 3 (Network Connection) |
+| Primary Finding | Sysmon EID 3 disabled at baseline, rule could not fire |
+| Secondary Finding | Legitimate Azure traffic outside `filter_main_msrange` fires FP |
+| ATT&CK | T1059.001 |
+| Upstream | Filed as SigmaHQ issue #6056 |
+
+## What This Is
+
+A detection-engineering validation, not a live incident. The objective was to verify, against real endpoint telemetry, whether the public SigmaHQ rule `net_connection_win_powershell_network_connection.yml` (rule ID `1f21ec3f-810d-4b0e-8045-322202e22b4b`) fires on the behaviour it claims to detect: a network connection initiated by `powershell.exe` or `pwsh.exe` to a remote host (MITRE ATT&CK T1059.001).
+
+During validation, a baseline assessment revealed that Sysmon network connection logging (Event ID 3) was disabled, meaning the rule could not have fired at all. The gap was remediated, the sensor verified, and the rule then confirmed to fire on a benign PowerShell download cradle. A secondary finding surfaced: a legitimate administrative connection also triggered the rule because its destination fell outside the rule's `filter_main_msrange` exclusion block.
+
+This is one entry in an upstream-contribution portfolio. The JAMES-VM endpoint and its Sysmon telemetry are the same home-lab backbone behind the `detection-engineering-labs` and `sentinel-soc-lab-setup` work; here that lab is turned on the SigmaHQ ruleset itself, filed as issue #6056.
 
 ## Executive Summary
 
-The Sigma rule was confirmed to function as designed once endpoint visibility was correctly configured. The validation surfaced two outcomes of analytical value. First, a visibility gap on the endpoint (network logging disabled) would have silently prevented detection in a production setting, reinforcing that detection rules are only as reliable as the underlying telemetry. Second, the rule's Microsoft IP exclusion list is narrow by design, and legitimate Azure-hosted traffic outside the listed ranges produces false positives. The rule author explicitly documents this as expected tuning work ("Additional filters are required. Adjust to your environment."). All test traffic used in this exercise was benign; no malicious activity occurred.
+The Sigma rule was confirmed to function as designed once endpoint visibility was correctly configured. The validation surfaced two outcomes of analytical value.
+
+First, a visibility gap on the endpoint (network logging disabled) would have silently prevented detection in a production setting, reinforcing that detection rules are only as reliable as the underlying telemetry. Second, the rule's Microsoft IP exclusion list is narrow by design, and legitimate Azure-hosted traffic outside the listed ranges produces false positives. The rule author explicitly documents this as expected tuning work ("Additional filters are required. Adjust to your environment."). All test traffic used in this exercise was benign; no malicious activity occurred.
 
 ## Affected System
 
@@ -37,7 +56,7 @@ The query returned no events.
 
 ![Baseline Event ID 3 query returns no events](screenshots/01_baseline_eventid3_missing.png)
 
-SOC Observations: The absence of any Event ID 3 records indicated the rule could not fire on this endpoint regardless of activity. This is a visibility gap, captured before any change as the baseline state.
+**SOC Observations:** The absence of any Event ID 3 records indicated the rule could not fire on this endpoint regardless of activity. This is a visibility gap, captured before any change as the baseline state, and it is the entire finding in miniature: a rule cannot detect what the sensor never records.
 
 ### Step 2: Confirm Sysmon is running and the log channel exists
 
@@ -51,7 +70,7 @@ The query returned five events, all Event ID 4 (Sysmon service state changed).
 
 ![Sysmon running but only logging Event ID 4](screenshots/02_baseline_only_eventid4.png)
 
-SOC Observations: Sysmon was running and the log channel existed, but only service state-change events were present. This ruled out a dead sensor and pointed to a configuration-level cause.
+**SOC Observations:** Sysmon was running and the log channel existed, but only service state-change events were present. This ruled out a dead sensor and pointed to a configuration-level cause, the distinction that decides whether you reinstall or reconfigure.
 
 ### Step 3: Inspect the active Sysmon configuration
 
@@ -65,7 +84,7 @@ Output confirmed `Network connection: disabled`. The active config file was `C:\
 
 ![Sysmon network connection logging disabled](screenshots/03_baseline_networkconnect_disabled.png)
 
-SOC Observations: Root cause confirmed. The global network connection capture switch was disabled, overriding any NetworkConnect rules present in the config. Sysmon does not log Event ID 3 by default, so this is a common real-world misconfiguration.
+**SOC Observations:** Root cause confirmed. The global network connection capture switch was disabled, overriding any NetworkConnect rules present in the config. Sysmon does not log Event ID 3 by default, so this is a common real-world misconfiguration, not a lab artifact.
 
 ### Step 4: Download a known-good community configuration
 
@@ -77,7 +96,7 @@ Invoke-WebRequest -Uri "https://raw.githubusercontent.com/SwiftOnSecurity/sysmon
 
 ![Download SwiftOnSecurity config](screenshots/04_download_swift_config.png)
 
-SOC Observations: The original config was deliberately left intact. Replacing a known state only after the new state is verified is standard change-management practice.
+**SOC Observations:** The original config was deliberately left intact. Replacing a known state only after the new state is verified is standard change-management practice, and it means a failed swap leaves a working fallback in place.
 
 ### Step 5: Verify the downloaded configuration
 
@@ -92,7 +111,7 @@ The file was 123,257 bytes and contained both an include and an exclude NetworkC
 
 ![Verify config size and NetworkConnect presence](screenshots/05_verify_swift_config_networkconnect.png)
 
-SOC Observations: A healthy file size confirmed a complete download, not an error page. The presence of include and exclude NetworkConnect blocks confirmed the config enables network logging with noise filtering.
+**SOC Observations:** A healthy file size confirmed a complete download, not an error page saved as XML. The presence of include and exclude NetworkConnect blocks confirmed the config enables network logging with noise filtering.
 
 ### Step 6: Load the verified configuration
 
@@ -106,7 +125,7 @@ Output confirmed the configuration validated and updated successfully.
 
 ![Load SwiftOnSecurity config](screenshots/06_load_swift_config.png)
 
-SOC Observations: The schema version notice (config declared 4.50, binary at 4.91) is expected backward-compatible behaviour and did not block the update.
+**SOC Observations:** The schema version notice (config declared 4.50, binary at 4.91) is expected backward-compatible behaviour and did not block the update.
 
 ### Step 7: Confirm the gap is closed
 
@@ -120,7 +139,7 @@ Output now showed `Network connection: enabled`, and the config hash had changed
 
 ![Sysmon network connection logging enabled](screenshots/07_verify_networkconnect_enabled.png)
 
-SOC Observations: The before/after on the same command, plus the changed config hash, provides cryptographic confirmation that the configuration was actually swapped, not merely claimed.
+**SOC Observations:** The before/after on the same command, plus the changed config hash, provides cryptographic confirmation that the configuration was actually swapped, not merely claimed. A screenshot of a success message can be staged; a changed SHA256 cannot.
 
 ### Step 8: Generate a benign test connection
 
@@ -134,7 +153,7 @@ The connection succeeded (`TcpTestSucceeded : True`) to remote address 20.87.245
 
 ![Generate benign test connection](screenshots/08_generate_test_connection.png)
 
-SOC Observations: This connection was initiated by powershell.exe and would itself become relevant evidence for the secondary finding below.
+**SOC Observations:** This connection was initiated by powershell.exe and would itself become relevant evidence for the secondary finding below.
 
 ### Step 9: Confirm Event ID 3 is now logging
 
@@ -148,7 +167,7 @@ The query now returned Event ID 3 records.
 
 ![Event ID 3 now logging](screenshots/09_confirm_eventid3_logging.png)
 
-SOC Observations: The identical query that failed at baseline now returns data. This is the definitive proof that the visibility gap is closed.
+**SOC Observations:** The identical query that failed at baseline now returns data. Re-running the exact baseline query, rather than a new one, is what makes this definitive proof that the gap is closed.
 
 ### Step 10: Confirm all rule-required fields are populated
 
@@ -162,7 +181,7 @@ The event showed `Image` ending in `powershell.exe`, `Initiated: true`, a popula
 
 ![Event ID 3 full field detail](screenshots/10_eventid3_full_fields.png)
 
-SOC Observations: All four fields the Sigma rule evaluates were populated, confirming the sensor produces telemetry compatible with the rule logic.
+**SOC Observations:** All four fields the Sigma rule evaluates were populated, confirming the sensor produces telemetry compatible with the rule logic. Enabling the event is not enough; the event has to carry the fields the rule reads.
 
 ### Step 11: Detonate the PowerShell download cradle
 
@@ -178,7 +197,7 @@ The README content downloaded into memory and printed to the console.
 
 ![Download cradle output continued](screenshots/11b_detonate_download_cradle_output.png)
 
-SOC Observations: The cradle used System.Net.WebClient, the same .NET class real download cradles use, generating a powershell.exe outbound connection for the rule to evaluate.
+**SOC Observations:** The cradle used System.Net.WebClient, the same .NET class real download cradles use, generating a powershell.exe outbound connection for the rule to evaluate. Testing with the real technique class, not an approximation, is what makes the true-positive result meaningful.
 
 ### Step 12: Confirm the rule fires on the cradle connection
 
@@ -192,7 +211,7 @@ The cradle connection went to `185.199.109.133` (GitHub Pages CDN, public addres
 
 ![Event ID 3 cradle connection detail](screenshots/12_eventid3_cradle_connection.png)
 
-SOC Observations: This event satisfies the rule's selection and survives every exclusion filter, confirming a true-positive detection (full analysis below).
+**SOC Observations:** This event satisfies the rule's selection and survives every exclusion filter, confirming a true-positive detection (full analysis below).
 
 ## Indicators (Benign Test Artifacts)
 
@@ -211,21 +230,27 @@ No malicious activity occurred during this exercise. The following are benign te
 | --- | --- | --- | --- |
 | Execution | Command and Scripting Interpreter: PowerShell | T1059.001 | The behaviour class the Sigma rule detects; reproduced via a benign download cradle |
 
-## SOC Analyst Findings
+## Findings
 
 Two findings resulted from this validation.
 
-Finding 1, primary. The Sigma rule functions correctly. A PowerShell-initiated connection to a public, non-Microsoft destination from a non-SYSTEM user satisfies the rule's `selection` (`Image|endswith` powershell.exe, `Initiated: 'true'`) and survives all `filter_main_*` exclusions, so the condition `selection and not 1 of filter_main_*` evaluates true and the rule fires. The cradle connection to 185.199.109.133 is a confirmed true positive. It is worth noting GitHub CDN space such as 185.199.108.0/22 should not be whitelisted, as adversaries are known to abuse GitHub for payload hosting.
+**Finding 1, primary.** The Sigma rule functions correctly. A PowerShell-initiated connection to a public, non-Microsoft destination from a non-SYSTEM user satisfies the rule's `selection` (`Image|endswith` powershell.exe, `Initiated: 'true'`) and survives all `filter_main_*` exclusions, so the condition `selection and not 1 of filter_main_*` evaluates true and the rule fires. The cradle connection to 185.199.109.133 is a confirmed true positive. Worth noting: GitHub CDN space such as 185.199.108.0/22 should not be whitelisted, as adversaries are known to abuse GitHub for payload hosting.
 
-Finding 2, secondary. The benign administrative connection to 20.87.245.0 also fired the rule. This address is Azure-hosted Microsoft-adjacent space but falls outside the rule's `filter_main_msrange` block `20.184.0.0/13` (which covers 20.184.0.0 to 20.191.255.255). The rule's `falsepositives` section explicitly anticipates this, stating that additional filters are required and must be adjusted per environment. Microsoft publishes authoritative ranges via the weekly Azure IP Ranges and Service Tags file, but those ranges rotate frequently, making any static hardcoded list fragile over time.
+**Finding 2, secondary.** The benign administrative connection to 20.87.245.0 also fired the rule. This address is Azure-hosted, Microsoft-adjacent space, but falls outside the rule's `filter_main_msrange` block `20.184.0.0/13` (which covers 20.184.0.0 to 20.191.255.255). The rule's `falsepositives` section explicitly anticipates this, stating that additional filters are required and must be adjusted per environment. Microsoft publishes authoritative ranges via the weekly Azure IP Ranges and Service Tags file, but those ranges rotate frequently, making any static hardcoded list fragile over time.
 
-## SOC Analyst Response
+## Response
 
-No containment or eradication was required, as no malicious activity occurred. The operational response was remediation of the endpoint visibility gap by enabling Sysmon network connection logging, followed by verification that the detection rule fires as intended. The secondary finding regarding the Microsoft range filter was documented for escalation to the rule maintainers as an evidenced question rather than a unilateral change, given the rule author's stated design intent.
+No containment or eradication was required, as no malicious activity occurred. The operational response was remediation of the endpoint visibility gap by enabling Sysmon network connection logging, followed by verification that the detection rule fires as intended.
 
-## Analyst Insight
+The secondary finding regarding the Microsoft range filter was documented for escalation to the rule maintainers as an evidenced question rather than a unilateral change, given the rule author's stated design intent. Raising it as a question respects that a mature rule's narrow filter may be deliberate; the maintainer, not the validator, decides the fix.
 
-The most important lesson from this exercise is that a detection rule is only as trustworthy as the telemetry beneath it. The rule was syntactically valid and logically sound the entire time, yet it could not have fired because the endpoint silently failed to produce the one event type the rule depends on. In a production SOC this would have manifested as a dangerous blind spot, a detection that exists on paper and reports green, while generating zero coverage in practice. Validating detections against live telemetry, rather than assuming they work, is the difference between assumed coverage and proven coverage.
+## The SOC Angle
+
+The most important lesson here is that a detection rule is only as trustworthy as the telemetry beneath it.
+
+The rule was syntactically valid and logically sound the entire time, yet it could not have fired, because the endpoint silently failed to produce the one event type the rule depends on. In a production SOC this is the most dangerous failure mode there is: a detection that exists on paper, reports green in the console, and generates zero coverage in practice. Nobody gets an alert saying "your alert isn't working."
+
+Baselining first is what catches it. Validating detections against live telemetry, rather than assuming they work because the rule is well-written, is the entire difference between assumed coverage and proven coverage, and it is the discipline this whole validation portfolio is built on.
 
 ## Learning Outcome
 
